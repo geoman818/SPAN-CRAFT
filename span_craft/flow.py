@@ -539,11 +539,21 @@ def solve_span_stage1(nodes: pd.DataFrame, edges: pd.DataFrame) -> dict[str, obj
 
 
 def solve_toy(
-    edges, supplies, demands, *, directed=True, capacity=True, objective="delivery"
+    edges,
+    supplies,
+    demands,
+    *,
+    directed=True,
+    capacity=True,
+    objective="delivery",
+    delivery_target: float | None = None,
 ) -> tuple[float, float]:
-    original = list(edges)
+    """Return delivery and cost for a small directed flow network."""
+    if objective not in ("delivery", "lexicographic", "fixed_delivery"):
+        raise ValueError(f"Unknown objective: {objective}")
+    edges = list(edges)
     if not directed:
-        edges = original + [(v, u, cap, cost) for u, v, cap, cost in original]
+        edges += [(v, u, cap, cost) for u, v, cap, cost in edges]
     nodes = sorted(
         set(supplies)
         | set(demands)
@@ -572,11 +582,19 @@ def solve_toy(
     cost_objective = np.r_[
         np.asarray([x[3] for x in edges], float), np.zeros(len(supplies) + len(demands))
     ]
-    if objective == "ordinary_cost":
+    if objective == "fixed_delivery":
+        if (
+            delivery_target is None
+            or not np.isfinite(delivery_target)
+            or delivery_target < 0
+        ):
+            raise ValueError(
+                "Fixed-delivery cost minimization requires a finite, nonnegative delivery target"
+            )
         result = linprog(
             cost_objective,
-            A_eq=csr_matrix(matrix),
-            b_eq=np.zeros(len(nodes)),
+            A_eq=csr_matrix(np.vstack([matrix, -delivery_objective])),
+            b_eq=np.r_[np.zeros(len(nodes)), delivery_target],
             bounds=bounds,
             method="highs",
         )
@@ -604,7 +622,7 @@ def solve_toy(
                 method="highs",
             )
     if not result.success:
-        return 0.0, float("nan")
+        raise RuntimeError(f"{objective} solve failed: {result.message}")
     delivered = float(result.x[n + len(supplies) :].sum())
     cost = float(np.dot(result.x[:n], np.asarray([x[3] for x in edges], float)))
     return delivered, cost
@@ -646,35 +664,31 @@ def synthetic_ablation() -> pd.DataFrame:
     }
     rows: list[dict[str, object]] = []
     for case, (edges, supplies, demands, truth) in cases.items():
-        variants = {
-            "static_PQ_no_carrier": (
-                min(sum(supplies.values()), sum(demands.values())),
-                float("nan"),
-            ),
-            "SPAN_one_stage": solve_toy(edges, supplies, demands, objective="delivery"),
-            "SPAN_no_direction": solve_toy(
-                edges, supplies, demands, directed=False, objective="delivery"
-            ),
-            "SPAN_no_capacity": solve_toy(
-                edges, supplies, demands, capacity=False, objective="delivery"
-            ),
-            "ordinary_minimum_cost": solve_toy(
-                edges, supplies, demands, objective="ordinary_cost"
-            ),
-            "SPAN_CRAFT": solve_toy(
-                edges, supplies, demands, objective="lexicographic"
-            ),
-        }
         if case == "rival_demand":
             # Independent demand allocation gives each demand access to the same supply.
             shared_supply = sum(supplies.values())
             independent_delivery = sum(
                 min(shared_supply, demand) for demand in demands.values()
             )
+            variants = {"SPAN_no_rivalry": (independent_delivery, float("nan"))}
+        else:
             variants = {
-                "SPAN_no_rivalry": (independent_delivery, float("nan")),
-                "SPAN_CRAFT": variants["SPAN_CRAFT"],
+                "static_PQ_no_carrier": (
+                    min(sum(supplies.values()), sum(demands.values())),
+                    float("nan"),
+                ),
+                "SPAN_one_stage": solve_toy(edges, supplies, demands),
+                "SPAN_no_direction": solve_toy(
+                    edges, supplies, demands, directed=False
+                ),
+                "SPAN_no_capacity": solve_toy(edges, supplies, demands, capacity=False),
             }
+        variants["fixed_delivery_minimum_cost"] = solve_toy(
+            edges, supplies, demands, objective="fixed_delivery", delivery_target=truth
+        )
+        variants["SPAN_CRAFT"] = solve_toy(
+            edges, supplies, demands, objective="lexicographic"
+        )
         for method, (delivery, cost) in variants.items():
             rows.append(
                 {

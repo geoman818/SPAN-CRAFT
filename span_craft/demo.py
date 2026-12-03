@@ -59,6 +59,18 @@ def check_service_flow():
     )
     ablation = synthetic_ablation()
     assert ablation.loc[ablation.method.eq("SPAN_CRAFT"), "delivery_truth_pass"].all()
+    fixed = ablation.loc[ablation.method.eq("fixed_delivery_minimum_cost")].set_index(
+        "case"
+    )
+    two_stage = (
+        ablation.loc[ablation.method.eq("SPAN_CRAFT")]
+        .set_index("case")
+        .loc[fixed.index]
+    )
+    assert fixed["delivery_truth_pass"].all()
+    assert np.allclose(fixed["model_cost"], two_stage["model_cost"])
+    assert np.isclose(fixed.at["capacity_bottleneck", "estimated_delivery"], 4.0)
+    assert np.isclose(fixed.at["parallel_cost", "model_cost"], 10.0)
     rivalry = ablation.loc[ablation.case.eq("rival_demand")].set_index("method")
     assert np.isclose(rivalry.at["SPAN_CRAFT", "estimated_delivery"], 10.0)
     assert np.isclose(rivalry.at["SPAN_no_rivalry", "estimated_delivery"], 16.0)
