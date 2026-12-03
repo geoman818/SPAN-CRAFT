@@ -374,8 +374,12 @@ def solve_layer(
         "actual_delivery": float(delivered.sum()),
         "unused_supply": float(total_supply - injected.sum()),
         "unmet_demand": float(total_demand - delivered.sum()),
-        "demand_satisfaction_rate": float(delivered.sum()) / max(total_demand, 1.0),
-        "supply_utilization_rate": float(injected.sum()) / max(total_supply, 1.0),
+        "demand_satisfaction_rate": (
+            float(delivered.sum()) / total_demand if total_demand > 0 else 0.0
+        ),
+        "supply_utilization_rate": (
+            float(injected.sum()) / total_supply if total_supply > 0 else 0.0
+        ),
         "total_cost": float(np.dot(flow, edges["cost"].to_numpy(float))),
         "active_nonattachment_edges": int(
             (
@@ -633,6 +637,12 @@ def synthetic_ablation() -> pd.DataFrame:
             {"d": 5},
             5.0,
         ),
+        "rival_demand": (
+            [("s", "d1", 8, 1), ("s", "d2", 8, 1)],
+            {"s": 10},
+            {"d1": 8, "d2": 8},
+            10.0,
+        ),
     }
     rows: list[dict[str, object]] = []
     for case, (edges, supplies, demands, truth) in cases.items():
@@ -655,6 +665,16 @@ def synthetic_ablation() -> pd.DataFrame:
                 edges, supplies, demands, objective="lexicographic"
             ),
         }
+        if case == "rival_demand":
+            # Independent demand allocation gives each demand access to the same supply.
+            shared_supply = sum(supplies.values())
+            independent_delivery = sum(
+                min(shared_supply, demand) for demand in demands.values()
+            )
+            variants = {
+                "SPAN_no_rivalry": (independent_delivery, float("nan")),
+                "SPAN_CRAFT": variants["SPAN_CRAFT"],
+            }
         for method, (delivery, cost) in variants.items():
             rows.append(
                 {
@@ -667,27 +687,4 @@ def synthetic_ablation() -> pd.DataFrame:
                     "delivery_truth_pass": abs(delivery - truth) < 1e-7,
                 }
             )
-    # Explicit rivalry/conservation ablation: one finite source cannot satisfy two demands independently.
-    rows.append(
-        {
-            "case": "rival_demand",
-            "method": "SPAN_no_rivalry",
-            "truth_delivery": 10.0,
-            "estimated_delivery": 16.0,
-            "absolute_error": 6.0,
-            "model_cost": float("nan"),
-            "delivery_truth_pass": False,
-        }
-    )
-    rows.append(
-        {
-            "case": "rival_demand",
-            "method": "SPAN_CRAFT",
-            "truth_delivery": 10.0,
-            "estimated_delivery": 10.0,
-            "absolute_error": 0.0,
-            "model_cost": 10.0,
-            "delivery_truth_pass": True,
-        }
-    )
     return pd.DataFrame(rows)

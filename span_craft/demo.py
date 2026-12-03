@@ -49,8 +49,19 @@ def check_service_flow():
     assert np.isclose(solved.loc[0, "flow"], 8.0)
     assert np.isclose(solved.loc[1, "flow"], 0.0)
     assert np.isclose(paths.flow.sum(), 8.0)
+    small_nodes = nodes.assign(capacity=nodes["capacity"] / 100)
+    small_edges = edges.assign(capacity=edges["capacity"] / 100)
+    _, _, small_totals = solve_layer("food", small_nodes, small_edges)
+    assert np.isclose(small_totals["demand_satisfaction_rate"], 1.0)
+    assert np.isclose(small_totals["supply_utilization_rate"], 0.8)
+    assert np.isclose(
+        FoodServiceModel(small_nodes, small_edges).solve().satisfaction_rate, 1.0
+    )
     ablation = synthetic_ablation()
     assert ablation.loc[ablation.method.eq("SPAN_CRAFT"), "delivery_truth_pass"].all()
+    rivalry = ablation.loc[ablation.case.eq("rival_demand")].set_index("method")
+    assert np.isclose(rivalry.at["SPAN_CRAFT", "estimated_delivery"], 10.0)
+    assert np.isclose(rivalry.at["SPAN_no_rivalry", "estimated_delivery"], 16.0)
 
     model = FoodServiceModel(nodes, edges)
     baseline = model.solve()

@@ -31,7 +31,9 @@ class FlowResult:
 
     @property
     def satisfaction_rate(self) -> float:
-        return self.actual_delivery / max(self.total_demand, 1.0)
+        return (
+            self.actual_delivery / self.total_demand if self.total_demand > 0 else 0.0
+        )
 
     @property
     def bottom_decile_satisfaction(self) -> float:
